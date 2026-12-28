@@ -1,0 +1,158 @@
+name: "Laboratorio 2 - pruebas negativas"
+
+on:
+  push:
+    branches: [laboratorio-2]
+    paths-ignore:
+      - "lab2-resultados/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    name: Pruebas negativas y verificación por mutación
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TEST: AdminResetPasswordNegativeTest
+      OUT: lab2-resultados/pruebas
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@v7
+
+      - name: Instalar Java 25
+        uses: ./.github/actions/java-setup
+
+      - name: Ejecutar las pruebas con los controles activos
+        run: |
+          mkdir -p "$OUT"
+          set -o pipefail
+          ./mvnw -B -ntp test -Dtest="$TEST" -Dsurefire.failIfNoSpecifiedTests=false | tee "$OUT/ejecucion-base.log"
+
+      - name: Resumen de la ejecución base
+        if: always()
+        run: |
+          mkdir -p "$OUT"
+          cp target/surefire-reports/*"$TEST"* "$OUT"/ 2>/dev/null || true
+          python3 - <<'EOF'
+          import glob, os
+          import xml.etree.ElementTree as ET
+          out = os.environ["OUT"]
+          files = glob.glob(f"{out}/TEST-*{os.environ['TEST']}.xml")
+          lines = ["## Pruebas negativas con los controles activos", "",
+                   "| Prueba | Resultado | Tiempo (s) |", "|---|---|---|"]
+          if not files:
+              lines.append("| (no se generó el reporte de surefire) | ❌ | - |")
+          for f in files:
+              for tc in ET.parse(f).getroot().iter("testcase"):
+                  bad = tc.find("failure") is not None or tc.find("error") is not None
+                  lines.append(f"| `{tc.get('name')}` | {'❌ Falló' if bad else '✅ Pasó'} | {tc.get('time')} |")
+          text = "\n".join(lines) + "\n"
+          open(f"{out}/resumen-base.md", "w").write(text)
+          open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(text + "\n")
+          print(text)
+          EOF
+
+      - name: Verificar que cada prueba falla si se quita su control
+        run: |
+          set -u
+          SEC=src/main/java/org/owasp/webgoat/container/WebSecurityConfig.java
+          CTRL=src/main/java/org/owasp/webgoat/container/users/AdminController.java
+          RES="$OUT/mutaciones.md"
+          fallo=0
+
+          quitar_preauthorize() {
+            perl -0pi -e 's/(\@PostMapping\("\/users\/\{username\}\/reset-password"\)\s*)\@PreAuthorize\("hasAuthority\(\x27WEBGOAT_ADMIN\x27\)"\)\s*/$1/' "$CTRL"
+          }
+          mut_autorizacion() {
+            perl -0pi -e 's/\s*\.requestMatchers\("\/service\/admin\/\*\*"\)\s*\.hasAuthority\("WEBGOAT_ADMIN"\)//' "$SEC"
+            quitar_preauthorize
+          }
+          mut_autenticacion() {
+            perl -0pi -e 's/(\.requestMatchers\("\/service\/admin\/\*\*"\)\s*)\.hasAuthority\("WEBGOAT_ADMIN"\)/$1.permitAll()/' "$SEC"
+            quitar_preauthorize
+          }
+          mut_validacion() {
+            perl -0pi -e 's/\@Pattern\(regexp = USERNAME_PATTERN\)\s*//' "$CTRL"
+          }
+          mut_errores() {
+            perl -0pi -e 's/try \{\s*(userService\.resetPassword\(username, tempPassword\);)\s*\} catch \(Exception e\) \{\s*return ResponseEntity\.notFound\(\)\.build\(\);\s*\}/$1/' "$CTRL"
+          }
+
+          probar() {
+            local id=$1 metodo=$2 control=$3
+            git checkout -q -- src
+            "mut_$id"
+            if git diff --quiet -- src; then
+              echo "| $control | \`$metodo\` | ⚠️ La mutación no se aplicó |" >> "$RES"
+              fallo=1
+              return
+            fi
+            git diff -- src > "$OUT/mutacion-$id.diff"
+            local log="$OUT/mutacion-$id.log"
+            if ./mvnw -B -ntp test -Dtest="$TEST#$metodo" -Dsurefire.failIfNoSpecifiedTests=false > "$log" 2>&1; then
+              echo "| $control | \`$metodo\` | ❌ La prueba pasó: no detectó que faltaba el control |" >> "$RES"
+              fallo=1
+            elif grep -q "COMPILATION ERROR" "$log"; then
+              echo "| $control | \`$metodo\` | ⚠️ El código no compiló con la mutación |" >> "$RES"
+              fallo=1
+            elif grep -qE "Tests run: 1, Failures: 1|Tests run: 1, Failures: 0, Errors: 1" "$log"; then
+              motivo=$(grep -m1 -oE "expected:<[^>]*> but was:<[^>]*>|Expecting[^|]{0,120}" "$log" || true)
+              echo "| $control | \`$metodo\` | ✅ La prueba falló, como se esperaba (${motivo:-ver log}) |" >> "$RES"
+            else
+              echo "| $control | \`$metodo\` | ⚠️ Resultado no reconocido, revisar el log |" >> "$RES"
+              fallo=1
+            fi
+          }
+
+          {
+            echo "## Verificación por mutación: cada prueba debe fallar sin su control"
+            echo ""
+            echo "| Control quitado | Prueba | Resultado |"
+            echo "|---|---|---|"
+          } > "$RES"
+
+          probar autorizacion autorizacionUsuarioSinRolAdminRecibe403 "Autorización: regla hasAuthority(WEBGOAT_ADMIN) y @PreAuthorize"
+          probar autenticacion autenticacionPeticionAnonimaSeRedirigeAlLogin "Autenticación: /service/admin/** pasa a permitAll y sin @PreAuthorize"
+          probar validacion validacionNombreConCaracteresNoPermitidosRecibe400 "Validación: sin @Pattern en el nombre de usuario"
+          probar errores manejoErroresUsuarioInexistenteRecibe404SinDetalles "Manejo de errores: sin el try/catch que devuelve 404"
+
+          git checkout -q -- src
+          cat "$RES" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $fallo
+
+      - name: Guardar resultados de las pruebas
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pruebas-negativas
+          path: lab2-resultados/pruebas
+
+  publicar:
+    name: Publicar los resultados en la rama
+    needs: [pruebas]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Obtener la rama
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Descargar los resultados
+        uses: actions/download-artifact@v8
+        with:
+          path: lab2-resultados
+
+      - name: Confirmar los resultados en la rama
+        run: |
+          ls -R lab2-resultados | head -80
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add lab2-resultados
+          git commit -m "docs(lab2): resultados de las pruebas negativas y de la verificación por mutación" || { echo "Sin cambios"; exit 0; }
+          git push
