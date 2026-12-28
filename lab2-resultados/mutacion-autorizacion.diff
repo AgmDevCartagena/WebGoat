@@ -1,0 +1,25 @@
+diff --git a/src/main/java/org/owasp/webgoat/container/WebSecurityConfig.java b/src/main/java/org/owasp/webgoat/container/WebSecurityConfig.java
+index dbe84ad..5438fd3 100644
+--- a/src/main/java/org/owasp/webgoat/container/WebSecurityConfig.java
++++ b/src/main/java/org/owasp/webgoat/container/WebSecurityConfig.java
+@@ -61,8 +61,6 @@ public class WebSecurityConfig {
+                     .requestMatchers("/McpConfigTrust/mcp/**")
+                     .permitAll()
+                     // Administration endpoints: restricted to WEBGOAT_ADMIN only.
+-                    .requestMatchers("/service/admin/**")
+-                    .hasAuthority("WEBGOAT_ADMIN")
+                     .anyRequest()
+                     .authenticated())
+         .formLogin(
+diff --git a/src/main/java/org/owasp/webgoat/container/users/AdminController.java b/src/main/java/org/owasp/webgoat/container/users/AdminController.java
+index 57ab0bb..34fa2f9 100644
+--- a/src/main/java/org/owasp/webgoat/container/users/AdminController.java
++++ b/src/main/java/org/owasp/webgoat/container/users/AdminController.java
+@@ -165,7 +165,6 @@ public class AdminController {
+    * application exists solely to demonstrate vulnerabilities in a controlled environment.
+    */
+   @PostMapping("/users/{username}/reset-password")
+-  @PreAuthorize("hasAuthority('WEBGOAT_ADMIN')")
+   public ResponseEntity<PasswordResetResponse> resetPassword(
+       @PathVariable @Pattern(regexp = USERNAME_PATTERN) String username) {
+     String tempPassword = generateTemporaryPassword();

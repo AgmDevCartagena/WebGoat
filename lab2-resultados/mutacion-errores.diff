@@ -1,0 +1,17 @@
+diff --git a/src/main/java/org/owasp/webgoat/container/users/AdminController.java b/src/main/java/org/owasp/webgoat/container/users/AdminController.java
+index 57ab0bb..29a1acb 100644
+--- a/src/main/java/org/owasp/webgoat/container/users/AdminController.java
++++ b/src/main/java/org/owasp/webgoat/container/users/AdminController.java
+@@ -169,11 +169,7 @@ public class AdminController {
+   public ResponseEntity<PasswordResetResponse> resetPassword(
+       @PathVariable @Pattern(regexp = USERNAME_PATTERN) String username) {
+     String tempPassword = generateTemporaryPassword();
+-    try {
+-      userService.resetPassword(username, tempPassword);
+-    } catch (Exception e) {
+-      return ResponseEntity.notFound().build();
+-    }
++    userService.resetPassword(username, tempPassword);
+     return ResponseEntity.ok(new PasswordResetResponse(username, tempPassword));
+   }
+ 

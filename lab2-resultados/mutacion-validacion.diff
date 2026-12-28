@@ -1,0 +1,13 @@
+diff --git a/src/main/java/org/owasp/webgoat/container/users/AdminController.java b/src/main/java/org/owasp/webgoat/container/users/AdminController.java
+index 57ab0bb..9a7a6d9 100644
+--- a/src/main/java/org/owasp/webgoat/container/users/AdminController.java
++++ b/src/main/java/org/owasp/webgoat/container/users/AdminController.java
+@@ -167,7 +167,7 @@ public class AdminController {
+   @PostMapping("/users/{username}/reset-password")
+   @PreAuthorize("hasAuthority('WEBGOAT_ADMIN')")
+   public ResponseEntity<PasswordResetResponse> resetPassword(
+-      @PathVariable @Pattern(regexp = USERNAME_PATTERN) String username) {
++      @PathVariable String username) {
+     String tempPassword = generateTemporaryPassword();
+     try {
+       userService.resetPassword(username, tempPassword);
